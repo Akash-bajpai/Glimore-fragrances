@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Script from "next/script";
+import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import { Loader2, Check, MapPin, Tag, CreditCard, Truck } from "lucide-react";
@@ -47,7 +48,7 @@ declare global {
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { lines, cartCount } = useCart();
+  const { lines, cartCount, clearCart } = useCart();
 
   const [step, setStep] = useState<Step>("address");
   const [addresses, setAddresses] = useState<Address[]>([]);
@@ -149,6 +150,7 @@ export default function CheckoutPage() {
       setError(data.error ?? "Could not save address.");
       return;
     }
+    setError(null);
     setAddresses((prev) => [data.data, ...prev]);
     setShippingId(data.data.id);
     setBillingId(data.data.id);
@@ -216,6 +218,7 @@ export default function CheckoutPage() {
 
       if (!razorpay) {
         // Cash on Delivery — already confirmed server-side.
+        clearCart();
         router.push(`/checkout/success?orderId=${order.id}`);
         return;
       }
@@ -227,7 +230,7 @@ export default function CheckoutPage() {
         name: "Glimoré Fragrances",
         description: `Order ${order.orderNumber}`,
         order_id: razorpay.orderId,
-        prefill: { name: selectedShipping?.fullName, contact: selectedShipping?.phone },
+        prefill: razorpay.prefill ?? { name: selectedShipping?.fullName, contact: selectedShipping?.phone },
         theme: { color: "#C8A96A" },
         handler: async function (response: any) {
           const verifyRes = await fetch("/api/payment/verify", {
@@ -241,6 +244,7 @@ export default function CheckoutPage() {
             }),
           });
           if (verifyRes.ok) {
+            clearCart();
             router.push(`/checkout/success?orderId=${order.id}`);
           } else {
             router.push(`/checkout/failed?orderId=${order.id}`);
@@ -281,9 +285,11 @@ export default function CheckoutPage() {
       <div className="section-px flex min-h-[70vh] flex-col items-center justify-center gap-4 text-center">
         <h1 className="font-display text-3xl">Your bag is empty</h1>
         <p className="font-body text-sm text-fg/55">Add something beautiful before checking out.</p>
-        <a href="/#best-sellers" className="btn-gold mt-2">
-          Browse Candles
-        </a>
+        <div className="flex gap-2">
+                  <Link href="/shop" className="btn-gold mt-2">
+                    Browse Collection
+                  </Link>
+                </div>
       </div>
     );
   }
@@ -357,6 +363,9 @@ export default function CheckoutPage() {
                     <Input name="city" label="City" required />
                     <Input name="state" label="State" required />
                     <Input name="pincode" label="PIN Code" required pattern="[1-9][0-9]{5}" />
+                    {error && (
+                      <p className="font-body text-xs text-red-400 sm:col-span-2">{error}</p>
+                    )}
                     <div className="flex items-end sm:col-span-2">
                       <button type="submit" className="btn-gold">
                         Save Address

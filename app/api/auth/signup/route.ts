@@ -4,7 +4,8 @@ import { hashPassword, signSessionToken, sessionCookieOptions } from "@/lib/auth
 import { signupSchema } from "@/lib/validation";
 import { ok, fail, fromZodError, serverError, tooManyRequests } from "@/lib/api-response";
 import { rateLimit, getClientIp } from "@/lib/rate-limit";
-import { sendEmail } from "@/lib/email";
+import { sendEmail, welcomeEmailHtml } from "@/lib/email";
+import { generateOtpCode, hashOtpCode, OTP_TTL_MINUTES } from "@/lib/verification";
 
 export async function POST(request: NextRequest) {
   try {
@@ -38,14 +39,35 @@ export async function POST(request: NextRequest) {
 
     const token = await signSessionToken({ userId: user.id, role: user.role });
 
+    // Issue an initial email verification OTP right away so the user can verify immediately on /account.
+    const otpCode = generateOtpCode();
+    const otpHash = hashOtpCode("EMAIL", user.email, otpCode);
+    await prisma.verificationCode.create({
+      data: {
+        userId: user.id,
+        channel: "EMAIL",
+        target: user.email,
+        codeHash: otpHash,
+        expiresAt: new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000),
+      },
+    });
+
     sendEmail({
       to: user.email,
-      subject: "Welcome to Glimoré Fragrances",
-      html: `<p>Hi ${name}, thanks for creating an account with Glimoré Fragrances.</p>`,
+      subject: `Welcome to Glimoré Fragrances — Verify your email (${otpCode})`,
+      html: welcomeEmailHtml(user.name, otpCode),
     }).catch(() => {});
 
     const { passwordHash: _omit, ...safeUser } = user;
-    const response = ok(safeUser, 201);
+    const response = ok(
+      {
+        ...safeUser,
+        ...(process.env.NODE_ENV !== "production" && !process.env.RESEND_API_KEY
+          ? { devEmailOtp: otpCode }
+          : {}),
+      },
+      201
+    );
     response.cookies.set(sessionCookieOptions.name, token, sessionCookieOptions);
     return response;
   } catch (err) {

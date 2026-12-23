@@ -27,27 +27,38 @@ export async function POST(request: NextRequest) {
     const parsed = schema.safeParse(body);
     if (!parsed.success) return fromZodError(parsed.error);
 
-    const productIds = parsed.data.items.map((i) => i.productId);
+    const productKeys = parsed.data.items.map((i) => i.productId);
     const validProducts = await prisma.product.findMany({
-      where: { id: { in: productIds }, isActive: true },
-      select: { id: true },
+      where: {
+        OR: [{ id: { in: productKeys } }, { slug: { in: productKeys } }],
+        isActive: true,
+      },
+      select: { id: true, slug: true },
     });
-    const validIds = new Set(validProducts.map((p) => p.id));
+    const resolveProductId = new Map<string, string>();
+    for (const p of validProducts) {
+      resolveProductId.set(p.id, p.id);
+      resolveProductId.set(p.slug, p.id);
+    }
+
+    const rows = parsed.data.items
+      .map((i) => {
+        const resolvedId = resolveProductId.get(i.productId);
+        if (!resolvedId) return null;
+        return {
+          userId: session.userId,
+          productId: resolvedId,
+          quantity: i.quantity,
+          fragrance: i.fragrance || null,
+          color: i.color || null,
+          variant: i.variant || null,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
 
     await prisma.$transaction([
       prisma.cartItem.deleteMany({ where: { userId: session.userId } }),
-      prisma.cartItem.createMany({
-        data: parsed.data.items
-          .filter((i) => validIds.has(i.productId))
-          .map((i) => ({
-            userId: session.userId,
-            productId: i.productId,
-            quantity: i.quantity,
-            fragrance: i.fragrance || null,
-            color: i.color || null,
-            variant: i.variant || null,
-          })),
-      }),
+      ...(rows.length > 0 ? [prisma.cartItem.createMany({ data: rows })] : []),
     ]);
 
     return ok({ synced: true });

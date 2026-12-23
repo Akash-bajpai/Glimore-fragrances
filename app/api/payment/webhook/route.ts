@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyWebhookSignature } from "@/lib/razorpay";
-import { sendEmail, orderConfirmationEmailHtml } from "@/lib/email";
+import { sendOrderReceiptOnce } from "@/lib/receipt";
 
 /**
  * Razorpay webhook endpoint. This is deliberately NOT behind session auth —
@@ -118,13 +118,7 @@ async function confirmPaymentByProviderOrderId(razorpayOrderId: string, razorpay
 
   if (!confirmed) return;
 
-  sendEmail({
-    to: payment.order.user.email,
-    subject: `Order confirmed — ${payment.order.orderNumber}`,
-    html: orderConfirmationEmailHtml({
-      name: payment.order.user.name,
-      orderNumber: payment.order.orderNumber,
-      total: payment.order.total,
-    }),
-  }).catch(() => {});
+  await sendOrderReceiptOnce(payment.orderId).catch((err) => {
+    console.error("[receipt] Webhook receipt dispatch failed:", err);
+  });
 }

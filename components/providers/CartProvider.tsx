@@ -26,6 +26,7 @@ interface CartContextValue {
   removeFromCart: (lineKey: string) => void;
   updateQuantity: (lineKey: string, quantity: number) => void;
   clearCart: () => void;
+  syncWithServer: () => Promise<void>;
   cartCount: number;
   cartTotal: number;
   freeShippingThreshold: number;
@@ -135,6 +136,68 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const clearCart = useCallback(() => {
     setLines([]);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("glimore-cart", "[]");
+    }
+  }, []);
+
+  const syncWithServer = useCallback(async () => {
+    try {
+      const localLines: CartLine[] = readStorage("glimore-cart", []);
+      const meRes = await fetch("/api/auth/me");
+      if (!meRes.ok) return;
+      const meData = await meRes.json();
+      if (!meData?.data?.user) return;
+
+      if (localLines.length > 0) {
+        const res = await fetch("/api/cart");
+        const serverData = res.ok ? await res.json() : null;
+        const merged = new Map<string, CartLine>();
+        const serverItems: CartLine[] = Array.isArray(serverData?.data)
+          ? serverData.data.map((i: any) => ({
+              productId: i.product?.slug ?? i.productId,
+              quantity: i.quantity,
+              fragrance: i.fragrance ?? undefined,
+              color: i.color ?? undefined,
+              variant: i.variant ?? undefined,
+            }))
+          : [];
+        for (const item of [...serverItems, ...localLines]) {
+          const key = getLineKey(item);
+          const existing = merged.get(key);
+          if (existing) {
+            merged.set(key, { ...existing, quantity: Math.min(20, Math.max(existing.quantity, item.quantity)) });
+          } else {
+            merged.set(key, item);
+          }
+        }
+        const mergedLines = Array.from(merged.values());
+        setLines(mergedLines);
+        await fetch("/api/cart/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: mergedLines }),
+        }).catch(() => {});
+      } else {
+        const res = await fetch("/api/cart");
+        if (res.ok) {
+          const serverData = await res.json();
+          if (Array.isArray(serverData?.data) && serverData.data.length > 0) {
+            setLines(
+              serverData.data.map((i: any) => ({
+                productId: i.product?.slug ?? i.productId,
+                quantity: i.quantity,
+                fragrance: i.fragrance ?? undefined,
+                color: i.color ?? undefined,
+                variant: i.variant ?? undefined,
+              }))
+            );
+          }
+        }
+      }
+    } catch {
+      // Guest or offline — continue smoothly with localStorage cart.
+    }
   }, []);
 
   const toggleWishlist = useCallback((productId: string) => {
@@ -190,6 +253,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     removeFromCart,
     updateQuantity,
     clearCart,
+    syncWithServer,
     cartCount,
     cartTotal,
     freeShippingThreshold: FREE_SHIPPING_THRESHOLD,

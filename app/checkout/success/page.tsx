@@ -4,11 +4,13 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Check, Package } from "lucide-react";
+import { Check, Package, FileText } from "lucide-react";
 import { FlameMark } from "@/components/ui/FlameMark";
+import { useCart } from "@/components/providers/CartProvider";
 import { formatINR } from "@/lib/utils";
 
 interface OrderDetail {
+  id: string;
   orderNumber: string;
   total: number;
   status: string;
@@ -17,16 +19,19 @@ interface OrderDetail {
 
 function SuccessContent() {
   const orderId = useSearchParams().get("orderId");
+  const { clearCart } = useCart();
   const [order, setOrder] = useState<OrderDetail | null>(null);
 
   useEffect(() => {
+    clearCart();
     if (!orderId) return;
     fetch(`/api/orders/${orderId}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.success) setOrder(d.data);
-      });
-  }, [orderId]);
+      })
+      .catch(() => {});
+  }, [orderId, clearCart]);
 
   return (
     <div className="section-px flex min-h-[85vh] flex-col items-center justify-center py-24 text-center">
@@ -42,8 +47,8 @@ function SuccessContent() {
         <FlameMark className="h-8 w-auto" />
         <h1 className="font-display text-3xl sm:text-4xl">Order Confirmed</h1>
         <p className="max-w-md font-body text-sm leading-relaxed text-fg/60">
-          Thank you — your candles are being prepared with care. A confirmation email
-          is on its way.
+          Thank you — your order is being prepared with care. Your private digital receipt has been
+          dispatched directly to your registered email address only.
         </p>
 
         {order && (
@@ -65,11 +70,16 @@ function SuccessContent() {
           </div>
         )}
 
-        <div className="mt-4 flex gap-4">
-          <Link href="/account/orders" className="btn-gold">
-            View Order
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
+          {orderId && (
+            <Link href={`/account/orders/${orderId}/receipt`} className="btn-gold">
+              <FileText size={15} /> View / Download Receipt
+            </Link>
+          )}
+          <Link href="/account/orders" className="btn-outline">
+            Track Orders
           </Link>
-          <Link href="/" className="btn-outline">
+          <Link href="/shop" className="btn-outline">
             Continue Shopping
           </Link>
         </div>

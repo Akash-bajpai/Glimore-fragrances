@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { products, categories, fragranceCatalog } from "../data/products";
+import { products, categories } from "../data/products";
 
 const prisma = new PrismaClient();
 
@@ -62,6 +62,7 @@ async function main() {
         notesBase: p.notes?.base ?? [],
       },
       create: {
+        id: p.id,
         name: p.name,
         slug: p.slug,
         tagline: p.tagline ?? null,
@@ -152,6 +153,8 @@ async function main() {
       email: adminEmail,
       passwordHash: await bcrypt.hash(adminPassword, 12),
       role: "ADMIN",
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
     },
   });
 

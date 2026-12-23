@@ -4,63 +4,124 @@ import { useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Loader2, Eye, EyeOff } from "lucide-react";
+import { Loader2, Eye, EyeOff, CheckCircle2, Circle } from "lucide-react";
 import { FlameMark } from "@/components/ui/FlameMark";
+import { useCart } from "@/components/providers/CartProvider";
+
+type FieldName = "name" | "email" | "phone" | "password" | "confirmPassword";
+type FieldErrors = Partial<Record<FieldName, string>>;
+
+function normalizePhoneClient(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let s = trimmed.replace(/[^\d+]/g, "");
+  if (s.startsWith("+")) s = s.slice(1);
+  if (s.length === 12 && s.startsWith("91")) s = s.slice(2);
+  else if (s.length === 11 && s.startsWith("0")) s = s.slice(1);
+  return s;
+}
 
 export default function SignupPage() {
   const router = useRouter();
+  const { syncWithServer } = useCart();
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [passwordValue, setPasswordValue] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  const hasLength = passwordValue.length >= 8;
+  const hasLetter = /[a-zA-Z]/.test(passwordValue);
+  const hasNumber = /[0-9]/.test(passwordValue);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
+    setFieldErrors({});
 
     const form = new FormData(e.currentTarget);
+    const name = String(form.get("name") || "").trim();
+    const email = String(form.get("email") || "").trim().toLowerCase();
+    const rawPhone = String(form.get("phone") || "").trim();
+    const normalizedPhone = normalizePhoneClient(rawPhone);
     const password = String(form.get("password") || "");
-    const confirm = String(form.get("confirmPassword") || "");
+    const confirmPassword = String(form.get("confirmPassword") || "");
 
-    if (password !== confirm) {
-      setError("Passwords do not match.");
-      return;
+    const clientErrors: FieldErrors = {};
+    if (name.length < 2) clientErrors.name = "Please enter your full name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      clientErrors.email = "Enter a valid email address.";
+    }
+    if (normalizedPhone && !/^[6-9][0-9]{9}$/.test(normalizedPhone)) {
+      clientErrors.phone = "Enter a valid 10-digit Indian mobile number (e.g. 9876543210 or +91 98765 43210).";
     }
     if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+      clientErrors.password = "Password must be at least 8 characters.";
+    } else if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+      clientErrors.password = "Password must include at least one letter and one number.";
+    }
+    if (password !== confirmPassword) {
+      clientErrors.confirmPassword = "Passwords do not match.";
+    }
+
+    if (Object.keys(clientErrors).length > 0) {
+      setFieldErrors(clientErrors);
+      setError(Object.values(clientErrors)[0] ?? "Please check the highlighted fields.");
       return;
     }
 
     setLoading(true);
-    const payload = {
-      name: String(form.get("name") || "").trim(),
-      email: String(form.get("email") || "").trim(),
-      phone: String(form.get("phone") || "").trim() || undefined,
-      password,
-      confirmPassword: confirm,
-    };
-
     try {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          name,
+          email,
+          phone: normalizedPhone,
+          password,
+          confirmPassword,
+        }),
       });
       const data = await res.json();
 
       if (!res.ok) {
+        if (Array.isArray(data.details)) {
+          const mapped: FieldErrors = {};
+          for (const d of data.details) {
+            if (d?.path && d?.message) {
+              mapped[d.path as FieldName] = d.message;
+            }
+          }
+          setFieldErrors(mapped);
+        } else if (typeof data.error === "string") {
+          if (/email/i.test(data.error)) setFieldErrors({ email: data.error });
+          else if (/phone/i.test(data.error)) setFieldErrors({ phone: data.error });
+        }
         setError(data.error ?? "Could not create account. Please try again.");
         return;
       }
 
+      if (data.data?.devEmailOtp && typeof window !== "undefined") {
+        window.sessionStorage.setItem("glimore_dev_email_otp", String(data.data.devEmailOtp));
+      }
+
+      await syncWithServer().catch(() => {});
       router.push("/account?welcome=1");
       router.refresh();
     } catch {
-      setError("Network error. Please try again.");
+      setError("Network error. Please check your connection and try again.");
     } finally {
       setLoading(false);
     }
   };
+
+  const inputClass = (field: FieldName) =>
+    `mt-2 w-full border-b bg-transparent pb-3 pt-1 font-body text-sm text-fg placeholder:text-fg/30 transition-colors focus:outline-none ${
+      fieldErrors[field] ? "border-red-500/80 focus:border-red-400" : "border-edge/20 focus:border-gold"
+    }`;
 
   return (
     <div className="section-px flex min-h-[90vh] items-center justify-center py-24">
@@ -74,7 +135,7 @@ export default function SignupPage() {
           <FlameMark className="mb-5 h-9 w-auto" />
           <h1 className="font-display text-4xl">Create Account</h1>
           <p className="mt-2 font-body text-sm text-fg/55">
-            Join Glimoré and discover Illuminated Living.
+            Join Glimoré for order tracking, saved bag, and private digital receipts.
           </p>
         </div>
 
@@ -86,10 +147,7 @@ export default function SignupPage() {
         >
           {/* Full Name */}
           <div>
-            <label
-              htmlFor="name"
-              className="font-body text-xs uppercase tracking-widest text-fg/45"
-            >
+            <label htmlFor="name" className="font-body text-xs uppercase tracking-widest text-fg/45">
               Full Name
             </label>
             <input
@@ -99,16 +157,16 @@ export default function SignupPage() {
               required
               autoComplete="name"
               placeholder="Aarav Sharma"
-              className="mt-2 w-full border-b border-edge/20 bg-transparent pb-3 pt-1 font-body text-sm text-fg placeholder:text-fg/30 transition-colors focus:border-gold focus:outline-none"
+              aria-invalid={Boolean(fieldErrors.name)}
+              onChange={() => fieldErrors.name && setFieldErrors((p) => ({ ...p, name: undefined }))}
+              className={inputClass("name")}
             />
+            {fieldErrors.name && <p className="mt-1.5 font-body text-xs text-red-400">{fieldErrors.name}</p>}
           </div>
 
           {/* Email */}
           <div>
-            <label
-              htmlFor="email"
-              className="font-body text-xs uppercase tracking-widest text-fg/45"
-            >
+            <label htmlFor="email" className="font-body text-xs uppercase tracking-widest text-fg/45">
               Email Address
             </label>
             <input
@@ -118,35 +176,42 @@ export default function SignupPage() {
               required
               autoComplete="email"
               placeholder="you@example.com"
-              className="mt-2 w-full border-b border-edge/20 bg-transparent pb-3 pt-1 font-body text-sm text-fg placeholder:text-fg/30 transition-colors focus:border-gold focus:outline-none"
+              aria-invalid={Boolean(fieldErrors.email)}
+              onChange={() => fieldErrors.email && setFieldErrors((p) => ({ ...p, email: undefined }))}
+              className={inputClass("email")}
             />
+            {fieldErrors.email && <p className="mt-1.5 font-body text-xs text-red-400">{fieldErrors.email}</p>}
           </div>
 
           {/* Phone */}
           <div>
-            <label
-              htmlFor="phone"
-              className="font-body text-xs uppercase tracking-widest text-fg/45"
-            >
-              Phone{" "}
-              <span className="normal-case tracking-normal text-fg/30">(optional)</span>
+            <label htmlFor="phone" className="font-body text-xs uppercase tracking-widest text-fg/45">
+              Mobile Number{" "}
+              <span className="normal-case tracking-normal text-fg/30">(optional — for SMS OTP &amp; delivery)</span>
             </label>
             <input
               id="phone"
               name="phone"
               type="tel"
+              inputMode="tel"
               autoComplete="tel"
               placeholder="+91 98765 43210"
-              className="mt-2 w-full border-b border-edge/20 bg-transparent pb-3 pt-1 font-body text-sm text-fg placeholder:text-fg/30 transition-colors focus:border-gold focus:outline-none"
+              aria-invalid={Boolean(fieldErrors.phone)}
+              onChange={() => fieldErrors.phone && setFieldErrors((p) => ({ ...p, phone: undefined }))}
+              className={inputClass("phone")}
             />
+            {fieldErrors.phone ? (
+              <p className="mt-1.5 font-body text-xs text-red-400">{fieldErrors.phone}</p>
+            ) : (
+              <p className="mt-1 font-body text-[11px] text-fg/35">
+                Accepts 10-digit Indian numbers or +91 prefix.
+              </p>
+            )}
           </div>
 
           {/* Password */}
           <div>
-            <label
-              htmlFor="password"
-              className="font-body text-xs uppercase tracking-widest text-fg/45"
-            >
+            <label htmlFor="password" className="font-body text-xs uppercase tracking-widest text-fg/45">
               Password
             </label>
             <div className="relative">
@@ -156,27 +221,35 @@ export default function SignupPage() {
                 type={showPassword ? "text" : "password"}
                 required
                 autoComplete="new-password"
-                placeholder="Min. 8 characters"
-                minLength={8}
-                className="mt-2 w-full border-b border-edge/20 bg-transparent pb-3 pt-1 pr-10 font-body text-sm text-fg placeholder:text-fg/30 transition-colors focus:border-gold focus:outline-none"
+                placeholder="Min. 8 chars with letter & number"
+                value={passwordValue}
+                aria-invalid={Boolean(fieldErrors.password)}
+                onChange={(e) => {
+                  setPasswordValue(e.target.value);
+                  if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
+                }}
+                className={`${inputClass("password")} pr-10`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((p) => !p)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute right-0 top-3 text-fg/40 hover:text-gold transition-colors"
+                className="absolute right-0 top-3 text-fg/40 transition-colors hover:text-gold"
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
+            <div className="mt-2 flex flex-wrap gap-3 font-body text-[11px]">
+              <PasswordRule met={hasLength} label="8+ chars" />
+              <PasswordRule met={hasLetter} label="Letter" />
+              <PasswordRule met={hasNumber} label="Number" />
+            </div>
+            {fieldErrors.password && <p className="mt-1.5 font-body text-xs text-red-400">{fieldErrors.password}</p>}
           </div>
 
           {/* Confirm Password */}
           <div>
-            <label
-              htmlFor="confirmPassword"
-              className="font-body text-xs uppercase tracking-widest text-fg/45"
-            >
+            <label htmlFor="confirmPassword" className="font-body text-xs uppercase tracking-widest text-fg/45">
               Confirm Password
             </label>
             <div className="relative">
@@ -187,22 +260,30 @@ export default function SignupPage() {
                 required
                 autoComplete="new-password"
                 placeholder="Repeat password"
-                className="mt-2 w-full border-b border-edge/20 bg-transparent pb-3 pt-1 pr-10 font-body text-sm text-fg placeholder:text-fg/30 transition-colors focus:border-gold focus:outline-none"
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                onChange={() =>
+                  fieldErrors.confirmPassword && setFieldErrors((p) => ({ ...p, confirmPassword: undefined }))
+                }
+                className={`${inputClass("confirmPassword")} pr-10`}
               />
               <button
                 type="button"
                 onClick={() => setShowConfirm((p) => !p)}
                 aria-label={showConfirm ? "Hide password" : "Show password"}
-                className="absolute right-0 top-3 text-fg/40 hover:text-gold transition-colors"
+                className="absolute right-0 top-3 text-fg/40 transition-colors hover:text-gold"
               >
                 {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
+            {fieldErrors.confirmPassword && (
+              <p className="mt-1.5 font-body text-xs text-red-400">{fieldErrors.confirmPassword}</p>
+            )}
           </div>
 
-          {/* Error */}
+          {/* Error Banner */}
           {error && (
             <motion.p
+              role="alert"
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
               className="rounded-sm border border-red-500/30 bg-red-500/10 px-4 py-3 font-body text-sm text-red-400"
@@ -235,5 +316,14 @@ export default function SignupPage() {
         </p>
       </motion.div>
     </div>
+  );
+}
+
+function PasswordRule({ met, label }: { met: boolean; label: string }) {
+  return (
+    <span className={`flex items-center gap-1 ${met ? "text-gold" : "text-fg/35"}`}>
+      {met ? <CheckCircle2 size={12} /> : <Circle size={12} />}
+      {label}
+    </span>
   );
 }

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { calculateOrderPricing, validatePincode, estimatedDeliveryDate } from "@/lib/pricing";
 import { createRazorpayOrder } from "@/lib/razorpay";
-import { sendEmail, orderConfirmationEmailHtml } from "@/lib/email";
+import { sendOrderReceiptOnce } from "@/lib/receipt";
 import { ok, fail, unauthorized, fromZodError, serverError, tooManyRequests } from "@/lib/api-response";
 import { rateLimit, getClientIp } from "@/lib/rate-limit";
 
@@ -75,6 +75,19 @@ export async function POST(request: NextRequest) {
       ? await prisma.coupon.findUnique({ where: { code: couponCode.toUpperCase() } })
       : null;
 
+    if (couponCode && !coupon) {
+      return fail("The coupon code you applied is invalid.", 404);
+    }
+    if (coupon) {
+      if (!coupon.isActive) return fail("This coupon code is no longer active.", 400);
+      if (coupon.expiresAt && coupon.expiresAt.getTime() < Date.now()) {
+        return fail("This coupon has expired.", 400);
+      }
+      if (coupon.usageLimit !== null && coupon.usedCount >= coupon.usageLimit) {
+        return fail("This coupon has reached its usage limit.", 400);
+      }
+    }
+
     const lines = cartItems.map((c) => ({
       productId: c.productId,
       name: c.product.name,
@@ -87,6 +100,9 @@ export async function POST(request: NextRequest) {
     }));
 
     const pricing = calculateOrderPricing(lines, coupon, pin.serviceable);
+    if (coupon && pricing.subtotal < coupon.minOrderValue) {
+      return fail(`This coupon requires a minimum order of ₹${coupon.minOrderValue}.`, 400);
+    }
     const orderNumber = generateOrderNumber();
     const estimatedDelivery = estimatedDeliveryDate(shippingAddress.pincode);
 
@@ -102,6 +118,20 @@ export async function POST(request: NextRequest) {
     }
 
     const order = await prisma.$transaction(async (tx) => {
+      if (coupon) {
+        const couponClaim = await tx.coupon.updateMany({
+          where: {
+            id: coupon.id,
+            isActive: true,
+            ...(coupon.usageLimit !== null ? { usedCount: { lt: coupon.usageLimit } } : {}),
+          },
+          data: { usedCount: { increment: 1 } },
+        });
+        if (couponClaim.count === 0) {
+          throw new OrderConflictError("This coupon is no longer available.");
+        }
+      }
+
       const created = await tx.order.create({
         data: {
           orderNumber,
@@ -134,30 +164,26 @@ export async function POST(request: NextRequest) {
             create: {
               amount: pricing.total,
               method: paymentMethod,
-              status: isCod ? "PENDING" : "PENDING",
+              status: "PENDING",
             },
           },
         },
         include: { items: true, payment: true },
       });
 
-      if (coupon) {
-        await tx.coupon.update({
-          where: { id: coupon.id },
-          data: { usedCount: { increment: 1 } },
-        });
-      }
-
-      // COD orders are confirmed immediately — decrement stock now.
+      // COD orders are confirmed immediately — atomically decrement stock now.
       // Online-payment orders decrement stock only once payment is verified
       // (see /api/payment/verify and /api/payment/webhook) so an abandoned
       // checkout doesn't lock up inventory indefinitely.
       if (isCod) {
         for (const line of lines) {
-          await tx.product.update({
-            where: { id: line.productId },
+          const decremented = await tx.product.updateMany({
+            where: { id: line.productId, isActive: true, stock: { gte: line.quantity } },
             data: { stock: { decrement: line.quantity } },
           });
+          if (decremented.count === 0) {
+            throw new OrderConflictError(`${line.name} is out of stock in the requested quantity.`);
+          }
           await tx.inventoryLog.create({
             data: {
               productId: line.productId,
@@ -174,18 +200,9 @@ export async function POST(request: NextRequest) {
     });
 
     if (isCod) {
-      const user = await prisma.user.findUnique({ where: { id: session.userId } });
-      if (user) {
-        sendEmail({
-          to: user.email,
-          subject: `Order confirmed — ${order.orderNumber}`,
-          html: orderConfirmationEmailHtml({
-            name: user.name,
-            orderNumber: order.orderNumber,
-            total: order.total,
-          }),
-        }).catch(() => {});
-      }
+      await sendOrderReceiptOnce(order.id).catch((err) => {
+        console.error("[receipt] COD receipt dispatch failed:", err);
+      });
 
       return ok({ order, razorpay: null }, 201);
     }
@@ -204,6 +221,11 @@ export async function POST(request: NextRequest) {
       data: { providerOrderId: razorpayOrder.id },
     });
 
+    const user = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { name: true, email: true, phone: true },
+    });
+
     return ok(
       {
         order,
@@ -212,11 +234,26 @@ export async function POST(request: NextRequest) {
           amount: razorpayOrder.amount,
           currency: razorpayOrder.currency,
           keyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
+          prefill: {
+            name: user?.name ?? shippingAddress.fullName,
+            email: user?.email ?? "",
+            contact: user?.phone ?? shippingAddress.phone,
+          },
         },
       },
       201
     );
   } catch (err) {
+    if (err instanceof OrderConflictError) {
+      return fail(err.message, 409);
+    }
     return serverError(err);
+  }
+}
+
+class OrderConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OrderConflictError";
   }
 }

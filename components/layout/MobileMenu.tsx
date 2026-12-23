@@ -1,7 +1,8 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { X } from "lucide-react";
+import Link from "next/link";
+import { X, User, Package } from "lucide-react";
 import { navLinks, siteConfig } from "@/data/content";
 import { FlameMark } from "@/components/ui/FlameMark";
 
@@ -43,20 +44,39 @@ export function MobileMenu({ open, onClose }: MobileMenuProps) {
               </button>
             </div>
 
-            <nav className="mt-12 flex flex-col gap-7">
+            <nav className="mt-10 flex flex-col gap-6">
               {navLinks.map((link, i) => (
-                <motion.a
+                <motion.div
                   key={link.href}
-                  href={link.href}
-                  onClick={onClose}
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.1 + i * 0.06 }}
-                  className="font-display text-3xl text-fg transition-colors hover:text-gold"
+                  transition={{ delay: 0.08 + i * 0.05 }}
                 >
-                  {link.label}
-                </motion.a>
+                  <Link
+                    href={link.href}
+                    onClick={onClose}
+                    className="font-display text-2xl text-fg transition-colors hover:text-gold sm:text-3xl"
+                  >
+                    {link.label}
+                  </Link>
+                </motion.div>
               ))}
+              <div className="mt-2 flex flex-col gap-3 border-t border-edge/10 pt-5">
+                <Link
+                  href="/account"
+                  onClick={onClose}
+                  className="flex items-center gap-3 font-body text-sm uppercase tracking-widest text-gold"
+                >
+                  <User size={16} /> My Account / Sign In
+                </Link>
+                <Link
+                  href="/account/orders"
+                  onClick={onClose}
+                  className="flex items-center gap-3 font-body text-sm uppercase tracking-widest text-fg/75 hover:text-gold"
+                >
+                  <Package size={16} /> Orders &amp; Receipts
+                </Link>
+              </div>
             </nav>
 
             <div className="mt-auto flex flex-col gap-2 border-t border-edge/10 pt-6 font-body text-sm text-fg/60">

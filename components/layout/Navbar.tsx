@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Heart, ShoppingBag, Menu, Sun, Moon, ChevronDown } from "lucide-react";
+import { Search, Heart, ShoppingBag, Menu, Sun, Moon, ChevronDown, User } from "lucide-react";
 import { FlameMark } from "@/components/ui/FlameMark";
 import { useCart } from "@/components/providers/CartProvider";
 import { useTheme } from "@/components/providers/ThemeProvider";
@@ -18,9 +18,25 @@ export function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [signedInName, setSignedInName] = useState<string | null>(null);
   const { cartCount, wishlist, openDrawer } = useCart();
   const { theme, toggleTheme } = useTheme();
   const { openSearch } = useUI();
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.data?.user?.name) {
+          setSignedInName(d.data.user.name.split(" ")[0]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40);
@@ -40,7 +56,7 @@ export function Navbar() {
         )}
       >
         <nav className="section-px mx-auto flex max-w-content items-center justify-between">
-          <Link href="#top" className="flex items-center gap-2.5">
+          <Link href="/" className="flex items-center gap-2.5">
             <FlameMark className="h-7 w-auto" />
             <span className="font-display text-2xl leading-none tracking-wide text-fg">
               {siteConfig.name}
@@ -94,13 +110,13 @@ export function Navbar() {
                   </AnimatePresence>
                 </div>
               ) : (
-                <a
+                <Link
                   key={link.href}
                   href={link.href}
                   className="link-underline font-body text-[13px] uppercase tracking-widest text-fg/80 transition-colors hover:text-gold"
                 >
                   {link.label}
-                </a>
+                </Link>
               )
             )}
           </div>
@@ -119,6 +135,17 @@ export function Navbar() {
             <IconButton onClick={() => openDrawer("wishlist")} label="Wishlist" count={wishlist.length}>
               <Heart size={18} strokeWidth={1.5} />
             </IconButton>
+            <Link
+              href={signedInName ? "/account" : "/login"}
+              aria-label={signedInName ? "My Account" : "Sign In"}
+              title={signedInName ? `Account (${signedInName})` : "Sign In"}
+              className="relative flex h-9 w-9 items-center justify-center rounded-full text-fg/80 transition-colors hover:text-gold sm:h-10 sm:w-10"
+            >
+              <User size={18} strokeWidth={1.5} />
+              {signedInName && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-gold" />
+              )}
+            </Link>
             <IconButton onClick={() => openDrawer("cart")} label="Cart" count={cartCount}>
               <ShoppingBag size={18} strokeWidth={1.5} />
             </IconButton>

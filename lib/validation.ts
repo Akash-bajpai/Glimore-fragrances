@@ -65,7 +65,12 @@ const stripPasswordNoise = (val: unknown) => {
 
 export const cleanPassword = z.preprocess(
   stripPasswordNoise,
-  z.string().min(8, "Password must be at least 8 characters")
+  z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .refine((s) => /[a-zA-Z]/.test(s) && /[0-9]/.test(s), {
+      message: "Password must include at least one letter and one number",
+    })
 );
 
 export const passwordSchema = cleanPassword;
@@ -73,7 +78,7 @@ export const passwordSchema = cleanPassword;
 export const passwordPairSchema = z
   .object({
     password: cleanPassword,
-    confirmPassword: cleanPassword,
+    confirmPassword: z.preprocess(stripPasswordNoise, z.string().min(1, "Please confirm your password")),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords do not match",
@@ -82,7 +87,7 @@ export const passwordPairSchema = z
 
 export const signupSchema = z
   .object({
-    name: z.string().trim().min(1, "Name is required"),
+    name: z.string().trim().min(2, "Please enter your full name"),
     email: normalizedEmail,
     phone: phoneSchema,
   })
@@ -90,7 +95,7 @@ export const signupSchema = z
 
 export const loginSchema = z.object({
   email: normalizedEmail,
-  password: cleanPassword,
+  password: z.preprocess(stripPasswordNoise, z.string().min(1, "Password is required")),
 });
 
 export const addressInputSchema = z.object({

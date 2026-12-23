@@ -28,8 +28,14 @@ export async function POST(request: NextRequest) {
     const parsed = schema.safeParse(body);
     if (!parsed.success) return fromZodError(parsed.error);
 
+    const product = await prisma.product.findFirst({
+      where: { OR: [{ id: parsed.data.productId }, { slug: parsed.data.productId }] },
+      select: { id: true },
+    });
+    if (!product) return ok({ wishlisted: false });
+
     const existing = await prisma.wishlistItem.findUnique({
-      where: { userId_productId: { userId: session.userId, productId: parsed.data.productId } },
+      where: { userId_productId: { userId: session.userId, productId: product.id } },
     });
 
     if (existing) {
@@ -38,7 +44,7 @@ export async function POST(request: NextRequest) {
     }
 
     await prisma.wishlistItem.create({
-      data: { userId: session.userId, productId: parsed.data.productId },
+      data: { userId: session.userId, productId: product.id },
     });
     return ok({ wishlisted: true });
   } catch (err) {

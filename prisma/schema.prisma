@@ -60,24 +60,50 @@ enum InventoryReason {
   MANUAL_ADJUSTMENT
 }
 
-model User {
-  id           String   @id @default(cuid())
-  name         String
-  email        String   @unique
-  passwordHash String
-  phone        String?
-  role         Role     @default(CUSTOMER)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+enum VerificationChannel {
+  EMAIL
+  PHONE
+}
 
-  addresses    Address[]
-  orders       Order[]
-  wishlist     WishlistItem[]
-  cartItems    CartItem[]
-  reviews      Review[]
-  resetTokens  PasswordResetToken[]
+model User {
+  id              String    @id @default(cuid())
+  name            String
+  email           String    @unique
+  passwordHash    String
+  phone           String?   @unique
+  role            Role      @default(CUSTOMER)
+  emailVerified   Boolean   @default(false)
+  emailVerifiedAt DateTime?
+  phoneVerified   Boolean   @default(false)
+  phoneVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  addresses         Address[]
+  orders            Order[]
+  wishlist          WishlistItem[]
+  cartItems         CartItem[]
+  reviews           Review[]
+  resetTokens       PasswordResetToken[]
+  verificationCodes VerificationCode[]
 
   @@index([email])
+}
+
+model VerificationCode {
+  id         String              @id @default(cuid())
+  userId     String
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel    VerificationChannel
+  target     String
+  codeHash   String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int                 @default(0)
+  createdAt  DateTime            @default(now())
+
+  @@index([userId, channel])
+  @@index([target])
 }
 
 model PasswordResetToken {
@@ -194,6 +220,8 @@ model CartItem {
   color     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([userId])
 }
 
 
@@ -255,6 +283,7 @@ model Order {
   payment       Payment?
 
   estimatedDelivery DateTime?
+  receiptSentAt     DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

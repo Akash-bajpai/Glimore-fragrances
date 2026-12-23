@@ -6,9 +6,11 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 import { FlameMark } from "@/components/ui/FlameMark";
+import { useCart } from "@/components/providers/CartProvider";
 
 function LoginForm() {
   const router = useRouter();
+  const { syncWithServer } = useCart();
   const searchParams = useSearchParams();
   const redirectTo = searchParams.get("redirect") || "/account";
 
@@ -40,6 +42,7 @@ function LoginForm() {
         return;
       }
 
+      await syncWithServer().catch(() => {});
       router.push(redirectTo);
       router.refresh();
     } catch {

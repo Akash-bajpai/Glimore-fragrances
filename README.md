@@ -15,16 +15,26 @@ Fill in `.env`:
 - **AUTH_SECRET** — run `openssl rand -base64 32` and paste the output.
 - **RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET** — from [dashboard.razorpay.com/app/keys](https://dashboard.razorpay.com/app/keys). Use **Test Mode** keys to begin — no real money moves, and Razorpay gives you test card/UPI credentials.
 - **RAZORPAY_WEBHOOK_SECRET** — after deploying (or via a tunnel like `ngrok` for local dev), add a webhook in Razorpay Dashboard → Settings → Webhooks pointing at `{your-url}/api/payment/webhook`, subscribed to `payment.captured` and `payment.failed`. Razorpay gives you the secret when you create it.
-- **RESEND_API_KEY** (optional) — from [resend.com](https://resend.com), for real password-reset/order-confirmation emails. Without it, those emails are logged to your server console instead — everything still works for local testing.
+- **RESEND_API_KEY / EMAIL_FROM** (recommended) — from [resend.com](https://resend.com) (100 emails/day free), for welcome emails, email OTP verification, password reset, and **private customer order receipts** (sent strictly to the owning customer). Without it, emails are logged in local dev instead of sent.
+- **SMS OTP Provider** (optional — configure any one):
+  - **FAST2SMS_API_KEY** — [fast2sms.com](https://www.fast2sms.com) (India OTP route)
+  - **MSG91_AUTH_KEY + MSG91_TEMPLATE_ID** — [msg91.com](https://msg91.com)
+  - **TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_FROM_NUMBER** — [twilio.com](https://www.twilio.com)
 
 ## 2. Install, migrate, seed
 
 ```bash
 npm install
-npm run db:migrate   # creates all tables in your database
-npm run db:seed      # adds 5 products, 2 sample coupons, and an admin login
+npx prisma migrate deploy   # applies prisma/migrations/20261223000000_init/migration.sql
+npm run db:seed             # seeds all 48 catalog products (matching IDs), 5 categories, 3 coupons, admin
 npm run dev
 ```
+
+For Neon / Vercel Postgres deployment:
+1. Create a free PostgreSQL database at [neon.tech](https://neon.tech) and copy the connection string into `DATABASE_URL` in Vercel (and locally in `.env`).
+2. Add all variables from `.env.example` in Vercel → Project Settings → Environment Variables.
+3. Run `npx prisma migrate deploy && npm run db:seed` once against your production `DATABASE_URL`.
+4. Add Razorpay webhook URL `{YOUR_VERCEL_URL}/api/payment/webhook` with events `payment.captured`, `order.paid`, and `payment.failed`.
 
 Your seeded admin login is whatever you set `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` to in `.env`
 (defaults to `admin@glimorefragrances.com` — **change the password before going live**). Sign in at
